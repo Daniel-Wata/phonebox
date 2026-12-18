@@ -24,9 +24,14 @@ internal sealed class MacDeckAudio
     private readonly Lock _writes = new();
     private (long At, DeckAudio Audio)? _cache;
 
-    /// <summary>One device in one direction, as Core Audio reports it.</summary>
-    internal sealed record Raw(uint Object, string Uid, string Name, string Direction, bool Default, int Volume, bool Muted,
+    /// <summary>One device in one direction, as Core Audio reports it. Muted is null when the device has a mute that could
+    /// not be read (false when it has none: such a device is never muted).</summary>
+    internal sealed record Raw(uint Object, string Uid, string Name, string Direction, bool Default, int Volume, bool? Muted,
         bool CanControl);
+
+    /// <summary>True once Core Audio has listed the devices: from then on a failed listing is reported as unavailable, not
+    /// replaced by the system output, so panic and "Mics off" never take a list without microphones for the full one.</summary>
+    public bool HasAnswered { get; private set; }
 
     internal MacDeckAudio(Func<IReadOnlyList<Raw>?> list, Func<string, uint, bool> setDefault,
         Func<uint, string, int?, bool?, bool> setLevel, Func<long>? now = null)
@@ -50,6 +55,7 @@ internal sealed class MacDeckAudio
             if (!fresh && _cache is { } c && now - c.At < CacheMs) return c.Audio;
             var raw = List();
             if (raw is null) { _cache = null; return null; }
+            HasAnswered = true;
             var audio = Build(raw);
             _cache = (now, audio);
             return audio;
@@ -78,7 +84,7 @@ internal sealed class MacDeckAudio
     {
         // one channel each: per-channel volumes are not listed (see Device), so no balance is offered for them
         var devices = raw
-            .Select(r => new DeckDevice(IdOf(r.Direction, r.Uid), r.Name, r.Direction, r.Default, r.Volume, r.Muted, 0, 1, r.CanControl))
+            .Select(r => new DeckDevice(IdOf(r.Direction, r.Uid), r.Name, r.Direction, r.Default, r.Volume, r.Muted ?? false, 0, 1, r.CanControl))
             .ToList();
         var defaults = new Dictionary<string, string>();
         foreach (var d in devices.Where(d => d.Default))
@@ -100,14 +106,20 @@ internal sealed class MacDeckAudio
         }
     }
 
+    /// <summary>A microphone's mute state, read fresh for push-to-talk's restore target; null when the microphone is gone,
+    /// cannot be controlled, or its mute could not be read, so no hold starts from a state that is not known.</summary>
+    public bool? MicrophoneMuted(string id) =>
+        Find(id) is { Direction: "input", CanControl: true } device ? device.Muted : null;
+
     /// <summary>Sets a device's volume (0-100) and/or mute. A channel request is refused: the widget's balance needs
-    /// per-channel volumes, which this backend does not list.</summary>
+    /// per-channel volumes, which this backend does not list. A device listed as not controllable is refused too, so
+    /// push-to-talk never opens a microphone that panic and "Mics off" leave out.</summary>
     public bool Device(string id, int? volume, bool? muted, int? channel = null)
     {
         if (channel is not null) return false;
         lock (_writes)
         {
-            if (Find(id) is not { } device) return false;
+            if (Find(id) is not { CanControl: true } device) return false;
             if (volume is null && muted is null) return true;
             var ok = _setLevel(device.Object, device.Direction, volume is { } v ? Math.Clamp(v, 0, 100) : null, muted);
             Forget();
@@ -142,7 +154,8 @@ internal sealed class MacDeckAudio
             {
                 if (Count(id, Streams, scope) == 0) continue;
                 var (volume, canControl) = Level(id, scope);
-                list.Add(new(id, uid, name, direction, isDefault, volume, ReadUInt(id, Mute, scope) is 1, canControl));
+                bool? muted = !Exists(id, Mute, scope, 0) ? false : ReadUInt(id, Mute, scope) is { } m ? m == 1 : null;
+                list.Add(new(id, uid, name, direction, isDefault, volume, muted, canControl));
             }
         }
         return list;

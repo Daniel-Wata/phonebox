@@ -23,19 +23,24 @@ internal sealed class PortableDeckNative(
     /// <summary>
     /// Every device and application stream on Linux (pactl), every device on macOS (Core Audio); without those backends
     /// (Linux without pactl, or Core Audio not answering) the system output's master volume only. Until pactl has
-    /// answered once it may have no Pulse server to talk to (PipeWire without pipewire-pulse), so the system output stays. Once it has, a failed listing is reported unavailable rather than
+    /// answered once it may have no Pulse server to talk to (PipeWire without pipewire-pulse), so the system output stays. Once it (or Core Audio) has, a failed listing is reported unavailable rather than
     /// falling back to the system output: panic and "Mics off" must not take a list without microphones for the full one.
     /// </summary>
     public DeckAudio Audio() => pulse?.Read() is { } listed ? listed
         : pulse is { HasAnswered: true } ? new(false, "The sound server did not answer (pactl)", [], [])
         : mac?.Read() is { } macListed ? macListed
+        : mac is { HasAnswered: true } ? new(false, "Core Audio did not answer", [], [])
         : audio.Snapshot() is { } a ? new(true, null,
             [new("default", "System output", "output", true, a.Volume, a.Muted, 0, 1, a.CanControl)], [])
         : new(false, "Audio backend is unavailable", [], []);
     /// <summary>Push-to-talk's restore target: read fresh, not from the listing pactl keeps for a moment, so a mute another
-    /// application made just before the hold is not lost.</summary>
+    /// application made just before the hold is not lost. Core Audio answers null for a mute it could not read.</summary>
     public bool? MicrophoneMuted(string id) =>
-        (pulse?.Read(fresh: true) ?? mac?.Read(fresh: true) ?? Audio()).Devices.FirstOrDefault(d => d.Id == id && d.Direction == "input")?.Muted;
+        pulse?.Read(fresh: true) is { } listed ? InputMuted(listed, id)
+        : mac is not null ? mac.MicrophoneMuted(id)
+        : InputMuted(Audio(), id);
+    private static bool? InputMuted(DeckAudio audio, string id) =>
+        audio.Devices.FirstOrDefault(d => d.Id == id && d.Direction == "input")?.Muted;
     public bool Device(string id, int? volume, bool? muted, int? channel = null)
     {
         // "default" is the synthetic system output only while pactl has not listed anything: a Pulse sink or source can

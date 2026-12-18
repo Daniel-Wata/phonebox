@@ -19,8 +19,9 @@ public sealed class MacDeckAudioTests
         public List<(string Direction, uint Device)> DefaultWrites { get; } = [];
         public List<(uint Device, string Direction, int? Volume, bool? Muted)> LevelWrites { get; } = [];
         public bool RefuseDefault { get; set; }
+        public bool Fail { get; set; }
 
-        public IReadOnlyList<MacDeckAudio.Raw> List() { Lists++; return [.. Devices]; }
+        public IReadOnlyList<MacDeckAudio.Raw>? List() { Lists++; return Fail ? null : [.. Devices]; }
 
         public bool SetDefault(string direction, uint device)
         {
@@ -209,5 +210,51 @@ public sealed class MacDeckAudioTests
         Assert.True(native.Device("output:BuiltInSpeakerDevice", 30, null));
         Assert.Equal(57u, fake.DefaultWrites.Single().Device);
         Assert.Equal((41u, "output", (int?)30, (bool?)null), fake.LevelWrites.Single());
+    }
+
+    [Fact]
+    public void A_failed_listing_after_core_audio_answered_is_unavailable_not_the_system_output()
+    {
+        var (audio, fake, advance) = Create();
+        using var native = new PortableDeckNative(new AudioControl(), new MediaMonitor(NullLogger<MediaMonitor>.Instance), _ => null, mac: audio);
+        Assert.False(audio.HasAnswered);
+        Assert.Equal(5, native.Audio().Devices.Count);
+        Assert.True(audio.HasAnswered);
+
+        // panic and "Mics off" must not take a list without microphones for the full one
+        fake.Fail = true;
+        advance(MacDeckAudio.CacheMs);
+        var failed = native.Audio();
+        Assert.False(failed.Available);
+        Assert.Empty(failed.Devices);
+        Assert.Null(native.MicrophoneMuted("input:BuiltInMicrophoneDevice"));
+    }
+
+    [Fact]
+    public void An_unreadable_microphone_mute_is_unknown_so_no_hold_starts_from_it()
+    {
+        var (audio, fake, _) = Create();
+        fake.Devices[3] = fake.Devices[3] with { Muted = null };
+        using var native = new PortableDeckNative(new AudioControl(), new MediaMonitor(NullLogger<MediaMonitor>.Instance), _ => null, mac: audio);
+
+        Assert.Null(native.MicrophoneMuted("input:BuiltInMicrophoneDevice"));
+        Assert.False(native.MicrophoneMuted("input:00-1B-66-AA-BB-CC:output"));
+        // the listing still shows the microphone, as not muted
+        Assert.False(Assert.Single(audio.Read()!.Devices, d => d.Id == "input:BuiltInMicrophoneDevice").Muted);
+    }
+
+    [Fact]
+    public void A_device_that_cannot_be_controlled_is_never_written()
+    {
+        var (audio, fake, _) = Create();
+        fake.Devices.Add(new(95, "LG-HDMI-1-mic", "LG ULTRAWIDE", "input", false, 100, true, false));
+
+        // push-to-talk and the mute buttons must not open a microphone that panic and "Mics off" leave out
+        Assert.False(audio.Device("input:LG-HDMI-1-mic", null, false));
+        Assert.False(audio.Device("output:LG-HDMI-1", 40, null));
+        Assert.Null(audio.MicrophoneMuted("input:LG-HDMI-1-mic"));
+        Assert.Empty(fake.LevelWrites);
+        // it can still be made the default
+        Assert.True(audio.DefaultDevice("output:LG-HDMI-1"));
     }
 }

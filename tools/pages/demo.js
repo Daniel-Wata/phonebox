@@ -642,6 +642,8 @@
   // the agent's audio backend: Windows Core Audio, Core Audio on macOS (every device, no application streams, no
   // per-channel volume), or pactl on Linux (__demoPulse); otherwise the system output only
   const macDeckAudio = () => window.__demoOs === 'macos';
+  // a monitor's speakers on macOS: listed, can be the default output, but with no volume the Mac can set
+  const macDisplay = { id: 'display-audio', name: 'Desk display', direction: 'output', default: false, volume: 100, muted: false, peak: 0, channels: 1, canControl: false };
   const basicDeckAudio = () => !['windows', 'macos'].includes(window.__demoOs || 'windows') && !window.__demoPulse;
   // AudioEqualizer: a ten-band equalizer on the computer's PipeWire; elsewhere the agent only says it is unavailable
   const eq = { enabled: !!window.__demoEqOn, freqs: [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], gains: new Array(10).fill(0) };
@@ -661,8 +663,7 @@
       : portable ? { ...deck.audio, sessions: [], devices: [{ id: 'default', name: 'System output', direction: 'output',
         default: true, volume: audio.volume, muted: audio.muted, peak: 0, channels: 1, canControl: true }] }
       : macDeckAudio() ? { ...deck.audio, sessions: [], devices: [...deck.audio.devices.map(d => ({ ...d, peak: 0, channels: 1, channelVolumes: null })),
-        // a monitor's speakers: listed, with no volume the Mac can set
-        { id: 'display-audio', name: 'Desk display', direction: 'output', default: false, volume: 100, muted: false, peak: 0, channels: 1, canControl: false }] }
+        { ...macDisplay }] }
       : deck.audio;
     return { ...deck, platform: window.__demoOs || deck.platform, audio: deckAudio, allowListening: !!controls.allowListening, allowPower: !!controls.allowPower,
       // ControlDeck.Describe / DescribeShortcut: ids, labels and kinds only
@@ -773,10 +774,11 @@
       if (q.has('muted')) { item.muted = q.get('muted') === 'true'; if (kind === 'device') deckReopen.delete(item.id); }
       if (item === deck.audio.devices[0]) Object.assign(audio, { volume: item.volume, muted: item.muted });
     } else if (kind === 'default') {
-      const item = deck.audio.devices.find(d => d.id === id); if (!item) return { ok: false, error: 'Device unavailable' };
+      const devices = macDeckAudio() ? [...deck.audio.devices, macDisplay] : deck.audio.devices;
+      const item = devices.find(d => d.id === id); if (!item) return { ok: false, error: 'Device unavailable' };
       const roles=op==='media'?[1]:op==='communications'?[2]:op==='console'?[0]:[0,1,2];
       for(const role of roles)deck.audio.defaults[item.direction+':'+role]=id;
-      if(roles.includes(1))deck.audio.devices.filter(d => d.direction === item.direction).forEach(d => d.default = d.id === id);
+      if(roles.includes(1))devices.filter(d => d.direction === item.direction).forEach(d => d.default = d.id === id);
     } else if (kind === 'media') {
       const item = deck.media.find(m => m.id === id); if (!item) return { ok: false, error: 'Player unavailable' };
       if (item === deck.media[0]) { if (['playpause', 'next', 'prev', 'seek'].includes(op)) mediaAction(op, value); }

@@ -184,7 +184,9 @@ function supportsVerticalRange() {
 
 // "default" was the only device a Mac (and Linux without pactl) listed before it listed every device: a widget saved
 // with it keeps following the default output instead of finding nothing
-const pickedDevice = (d, device) => d.id === device || device === 'default' && d.direction === 'output' && d.default;
+// a saved "default" is the default output, unless a device is itself named "default" (a Pulse sink can be)
+const pickedDevice = (d, device, devices) => d.id === device
+  || device === 'default' && !devices.some(x => x.id === 'default') && d.direction === 'output' && d.default;
 const microphoneInputs = (devices, device) =>
   devices.filter(d => d.direction === 'input' && (device ? d.id === device : d.default));
 
@@ -246,7 +248,7 @@ function audioView(box, options, mode) {
     let items = mode === 'apps' || mode === 'app' ? data.audio.sessions || [] : data.audio.devices || [];
     if (mode === 'mic') items = microphoneInputs(items, options.device);
     if (mode === 'output') items = items.filter(d => d.direction === 'output');
-    if (mode !== 'mic' && options.device) items = items.filter(d => pickedDevice(d, options.device));
+    if (mode !== 'mic' && options.device) items = items.filter(d => pickedDevice(d, options.device, data.audio.devices || []));
     if (options.application) { const want = options.application.toLowerCase(); items = items.filter(d => [d.name, d.processName].some(n => n?.toLowerCase().includes(want))); }
     if (mode === 'balance') items = items.filter(d => d.direction === 'output' && d.channels >= 2 && (options.device || d.default));
     if (!items.length) {

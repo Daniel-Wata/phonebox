@@ -120,3 +120,12 @@ test('a device without a volume says it is unavailable on macOS', async ({ page 
   // the controllable devices keep their numbers
   await expect(page.getByRole('slider', { name: 'Desk speakers volume', exact: true })).toBeEnabled();
 });
+
+// ...but it can still be the default output
+test('a device without a volume can be made the default output on macOS', async ({ page }) => {
+  await show(page, 'audio-outputs', 'macos');
+  await page.getByRole('button', { name: 'Desk display', exact: true }).click();
+  await expect.poll(() => page.evaluate(async () =>
+    (await (await fetch('/agent/api/controls/state')).json()).audio.devices.find((d) => d.id === 'display-audio').default)).toBe(true);
+  await expect(page.getByText('Device unavailable')).toHaveCount(0);
+});
