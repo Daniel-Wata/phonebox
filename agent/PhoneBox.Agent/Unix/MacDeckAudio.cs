@@ -55,7 +55,6 @@ internal sealed class MacDeckAudio
             if (!fresh && _cache is { } c && now - c.At < CacheMs) return c.Audio;
             var raw = List();
             if (raw is null) { _cache = null; return null; }
-            HasAnswered = true;
             var audio = Build(raw);
             _cache = (now, audio);
             return audio;
@@ -64,7 +63,13 @@ internal sealed class MacDeckAudio
 
     private IReadOnlyList<Raw>? List()
     {
-        try { return _list(); }
+        try
+        {
+            // any answer counts, a push-to-talk lookup's too: from then on a failed listing is unavailable
+            var raw = _list();
+            if (raw is not null) HasAnswered = true;
+            return raw;
+        }
         catch { return null; }
     }
 
@@ -82,9 +87,11 @@ internal sealed class MacDeckAudio
 
     internal static DeckAudio Build(IReadOnlyList<Raw> raw)
     {
-        // one channel each: per-channel volumes are not listed (see Device), so no balance is offered for them
+        // one channel each: per-channel volumes are not listed (see Device), so no balance is offered for them.
+        // A mute that could not be read is listed as muted: panic and "Mics off" still mute the microphone (they mute
+        // every controllable one), but it is never recorded as open, so "Unmute microphones" or a profile cannot open it
         var devices = raw
-            .Select(r => new DeckDevice(IdOf(r.Direction, r.Uid), r.Name, r.Direction, r.Default, r.Volume, r.Muted ?? false, 0, 1, r.CanControl))
+            .Select(r => new DeckDevice(IdOf(r.Direction, r.Uid), r.Name, r.Direction, r.Default, r.Volume, r.Muted ?? true, 0, 1, r.CanControl))
             .ToList();
         var defaults = new Dictionary<string, string>();
         foreach (var d in devices.Where(d => d.Default))
@@ -154,6 +161,8 @@ internal sealed class MacDeckAudio
             {
                 if (Count(id, Streams, scope) == 0) continue;
                 var (volume, canControl) = Level(id, scope);
+                // a microphone with a mute but no volume is still one panic and "Mics off" must close
+                canControl = canControl || direction == "input" && Settable(id, Mute, scope, 0);
                 bool? muted = !Exists(id, Mute, scope, 0) ? false : ReadUInt(id, Mute, scope) is { } m ? m == 1 : null;
                 list.Add(new(id, uid, name, direction, isDefault, volume, muted, canControl));
             }

@@ -231,6 +231,19 @@ public sealed class MacDeckAudioTests
     }
 
     [Fact]
+    public void A_push_to_talk_lookup_is_an_answer_too()
+    {
+        var (audio, fake, _) = Create();
+        using var native = new PortableDeckNative(new AudioControl(), new MediaMonitor(NullLogger<MediaMonitor>.Instance), _ => null, mac: audio);
+
+        // a hold on a saved microphone before any listing: a failed listing after it must not fall back to the output
+        Assert.False(native.MicrophoneMuted("input:BuiltInMicrophoneDevice"));
+        Assert.True(audio.HasAnswered);
+        fake.Fail = true;
+        Assert.False(native.Audio().Available);
+    }
+
+    [Fact]
     public void An_unreadable_microphone_mute_is_unknown_so_no_hold_starts_from_it()
     {
         var (audio, fake, _) = Create();
@@ -239,8 +252,8 @@ public sealed class MacDeckAudioTests
 
         Assert.Null(native.MicrophoneMuted("input:BuiltInMicrophoneDevice"));
         Assert.False(native.MicrophoneMuted("input:00-1B-66-AA-BB-CC:output"));
-        // the listing still shows the microphone, as not muted
-        Assert.False(Assert.Single(audio.Read()!.Devices, d => d.Id == "input:BuiltInMicrophoneDevice").Muted);
+        // listed as muted: panic and "Mics off" still mute it, but never record it as open for "Unmute microphones"
+        Assert.True(Assert.Single(audio.Read()!.Devices, d => d.Id == "input:BuiltInMicrophoneDevice").Muted);
     }
 
     [Fact]
